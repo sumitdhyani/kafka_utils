@@ -25,34 +25,32 @@ brokers, err, code = run_shell("./list_brokers.sh | grep node_ | sed 's/.*_//g;s
 #print(code)
 #print(brokers)
 
-if len(brokers) < 2:
-    sys.exit("No. of brkers is < 2, replicas can't be increased")
-
 for i in range(len(brokers)):
     brokers[i] = int(brokers[i])
 
-
 cmd = r'''
-./list_partitions.sh | grep 'Isr: [0-9]$' | \
-sed 's/.*Topic/Topic/g' | \
-awk '{print $1$2","$3$4","$5$6}' | \
-awk -v dq=\" -F ':|,' '{print dq$1dq":"dq$2dq","dq$3dq":"$4","dq$5dq":"$6}' | \
-sed 's/^/{/g;s/$/}/g'
+./list_partitions.sh | sed 's/.*Topic/Topic/g' | sed 's/,/!/g' | \
+awk '{print $1$2","$3$4","$5$6","$9$10}' | \
+awk -v dq="\"" -F ':|,' '{print dq$1dq":"dq$2dq","dq$3dq":"$4","dq$5dq":"$6","dq$7dq":"dq$8dq}' | \
+sed 's/^/{/g;s/$/}/g;s/!/,/g'
 '''
-single_replica_partitions, err, code = run_shell(cmd)
-if len(single_replica_partitions) == 0:
-    sys.exit("There are no single replica partitions")
+partitions, err, code = run_shell(cmd)
 
-for i in range(len(single_replica_partitions)):
-    single_replica_partitions[i] = json.loads(single_replica_partitions[i])
+for i in range(len(partitions)):
+    partitions[i] = json.loads(partitions[i])
+
 
 newPartitionReplicaSchemas = []
-for partition in single_replica_partitions:
+for partition in partitions:
     topic = partition["Topic"]
     part = partition["Partition"]
-    existingRepl = partition["Leader"]
-    available_brokers = [broker for broker in brokers if broker != existingRepl]
-    newPartitionReplicaSchemas.append({"topic" : topic, "partition" : part, "replicas": [existingRepl, available_brokers[0]]})
+    isrs = [int(rep) for rep in partition["Isr"].split(",")]
+    print(f"topic: {topic}, partition: {partition}, num_isrs: {len(isrs)}")
+    if len(isrs) < len(brokers):
+        target_isrs = []
+        for i in range(len(isrs) + 1):
+            target_isrs.append(brokers[i])
+        newPartitionReplicaSchemas.append({"topic" : topic, "partition" : part, "replicas": target_isrs})
 
 replica_dict = {}
 replica_dict["version"] = 1
@@ -70,3 +68,4 @@ run_shell(cmd)
 
 cmd="rm -f ./increase-rf.json" 
 run_shell(cmd)
+
